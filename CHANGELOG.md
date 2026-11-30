@@ -4,27 +4,27 @@
 
 + [新增] 图片存储设置新增「保留期到期后同时删除 R2 上的图片」开关（`image_storage.s3_delete_expired`，默认关，仅 R2 / 本地 + R2 模式生效）：开启后自动清理对到期图片改为本地、R2、索引一并删除（含仅在 R2 的图片）；打开开关时先统计现有过期图片，有 R2 副本则需确认，确认后保存即立即清理。新增 `POST /api/settings/image-remote-cleanup/preview`；磁盘空间不足触发的清理仍只删本地副本。
 + [新增] 网页图片模型新增 `gpt-image-2.6-flare` 与 `gpt-image-2.6-sunburst`：`/v1/models`、控制台模型目录与图片接口统一接受这组名称，且 2.5 / 2.6 的 `-flare` / `-sunburst` 在网页图片请求中原样透传上游真实 slug，能真正选中型号（free 网页账号实测可出图）；`gpt-image-2` 与本地兼容别名 `gpt-image-2.5` / `gpt-image-2.6` 仍发 `auto`。
-+ [修复] 控制台创建图片任务（`POST /api/image-tasks/generations`、`/edits`）不再返回 500：任务视图已输出 `partial_failures`，但响应契约 `ImageTaskRow` 未声明该字段，导致任务在后台照常执行而页面报错；契约补齐该字段。
-+ [修复] 图片下载遇到对象存储 429 / 5xx / 连接中断时按 1 / 2 / 4 秒退避重试（最多 4 次，`Retry-After` 上限 10 秒）；404 等客户端错误不重试，避免图片已生成、额度已扣却整单失败。
-+ [优化] 生图提速：上游 SSE 发出终态事件后立即断开读取，不再等上游空闲约 10 秒才关连接（curl 句柄改由读取线程收尾时释放，也修复超时中止时在读取线程运行中关闭句柄的隐患）；生成成功后隐藏会话的请求改为后台执行（`image_remove_conversation_after_result` 开启时），不再阻塞约 5 秒返回结果，后台队列满时退回同步执行。
-+ [优化] 生图结果轮询：会话里图片消息已标记 `finished_successfully` 时直接取结果，不再固定多等一轮 settle（约 5 秒）再确认；未完成或 `finished_partial_completion` 时仍走原二次确认。`image_poll_hit_pending_settle` 日志新增 `record_statuses` 便于排查。
-+ [优化] 图生图多张参考图改为并行上传（最多 5 路，共用同一会话与出口，结果按原顺序）：多参考图请求上传阶段从逐张累加降到约一张的耗时；单张参考图行为不变。
-+ [优化] Studio 图片任务状态轮询间隔从 4 秒缩短为 1.5 秒（仅在有未完成任务且页面可见时轮询），生成完成后更快显示结果；PPT/PSD 文件任务仍为 4 秒。
-+ [优化] 图片存储与响应按文件头识别真实格式（PNG / JPEG / WebP / GIF），不再一律命名为 `.png` 并以 `image/png` 返回；WebDAV / S3 上传与聊天 markdown 的 data URI 使用识别出的 MIME。
-+ [优化] `GET /api/image-tasks` 不带 `ids` 时返回服务端分页（`page` / `page_size`，默认 50、上限 200）与 `total` / `page_count`；按 `ids` 的轮询查询不变。
 + [新增] 账号导入 API（`POST /api/accounts/import-api`）支持 `update_existing`：外部系统刷新 AT 后可按邮箱原地更新已有账号的凭证，不再因新 AT 生成重复账号；响应新增 `updated` 计数，默认仍为只新增、重复跳过。
 + [新增] 新增 `deploy/update.sh`：在部署机上一条命令完成 git 同步（默认只允许快进，`--reset` 用于上游历史被重写）、构建本地主服务镜像并写回 `CHATGPT2API_IMAGE`、重建 `chatgpt2api-runtime` 运行时卷、`docker compose up -d --build`（含 `sentinel-solver`）；缺少 `SENTINEL_SOLVER_KEY` 时自动生成。
 + [新增] `v*` 标签发布会额外构建并推送求解服务镜像 `ghcr.io/<owner>/chatgpt2api-sentinel-solver`（构建上下文 `sentinel_solver/`，Chromium 在容器首次启动时下载，建议挂载 `/ms-playwright` 持久卷）；`docker-compose.yml` 的 `sentinel-solver` 默认拉取该镜像，可用 `SENTINEL_SOLVER_IMAGE` 覆盖，本地改了求解器代码时用 `up -d --build` 重新构建。
 + [新增] 新增常驻 Chromium 的 Sentinel 求解服务 `sentinel_solver/`（FastAPI + Playwright）与客户端 `services/sentinel_solver_client.py`，移植自 PR #418（`vm.js` 来源 MEIZU16/chatgpt2api，MIT）：优先调用 chatgpt.com 页面自带的 Turnstile 模块，回退内置 VM；`docker-compose.yml` / `docker-compose.local.yml` 接入 `sentinel-solver`，主服务与 solver 共用 `SENTINEL_SOLVER_KEY`（`Authorization: Bearer`）。solver 只接收挑战参数，不接收账号 token、Cookie 或 prompt。未配置或求解失败时主服务直接报错，不再发送空 token。
++ [优化] 生图提速：上游 SSE 发出终态事件后立即断开读取，不再等上游空闲约 10 秒才关连接（curl 句柄改由读取线程收尾时释放，也修复超时中止时在读取线程运行中关闭句柄的隐患）；生成成功后隐藏会话的请求改为后台执行（`image_remove_conversation_after_result` 开启时），不再阻塞约 5 秒返回结果，后台队列满时退回同步执行。
++ [优化] 生图结果轮询：会话里图片消息已标记 `finished_successfully` 时直接取结果，不再固定多等一轮 settle（约 5 秒）再确认；未完成或 `finished_partial_completion` 时仍走原二次确认。`image_poll_hit_pending_settle` 日志新增 `record_statuses` 便于排查。
++ [优化] 图生图多张参考图改为并行上传（最多 5 路，共用同一会话与出口，结果按原顺序）：多参考图请求上传阶段从逐张累加降到约一张的耗时；单张参考图行为不变。
++ [优化] Studio 图片任务状态轮询间隔从 4 秒缩短为 1.5 秒（仅在有未完成任务且页面可见时轮询），生成完成后更快显示结果；PPT/PSD 文件任务仍为 4 秒。
++ [优化] 图片存储与响应按文件头识别真实格式（PNG / JPEG / WebP / GIF / SVG），不再一律命名为 `.png` 并以 `image/png` 返回；WebDAV / S3 上传与聊天 markdown 的 data URI 使用识别出的 MIME。
++ [优化] `GET /api/image-tasks` 不带 `ids` 时返回服务端分页（`page` / `page_size`，默认 50、上限 200）与 `total` / `page_count`；按 `ids` 的轮询查询不变。
 + [优化] 默认客户端身份统一为 Chrome 146（curl_cffi `chrome146`、User-Agent、`Sec-Ch-Ua-Full-Version(-List)`），此前为 `chrome110` + Edge 143；请求头自称 Edge 148 但 TLS 指纹是 Chrome 146 会被上游判为可疑。
 + [优化] 网页生图请求体对齐 2026-10 网页端：`model=auto`、`@创建图像` 提及、`client-created-root`、prepare 与对话共用 `X-Oai-Turn-Trace-Id`，图片请求头补齐 Turnstile / SO token。
 + [优化] 求解页面的 User-Agent 用于生成 requirements / proof token，保持与算 Turnstile 的页面一致；finalize 之后清掉受限 `oai-sc` Cookie。
 + [优化] 求解服务自动对齐出口：主服务调用时带上该请求实际使用的代理和出口时区，求解服务按「代理 + 时区」各开一个页面（`SENTINEL_SOLVER_MAX_PAGES`，默认 8），改代理组不再需要同步 `.env` 或重启；`SENTINEL_SOLVER_PROXY` / `SENTINEL_SOLVER_TIMEZONE` 只作为默认值。
-+ [修复] 求解服务页面卡住后不再需要重启才能恢复：`page.evaluate` 与就绪检查加超时（30 秒 / 5 秒），超时即作废并重开页面；`invalidate()` 不再依赖被卡住的页面锁；同一页面的 SDK 求解串行，避免并发改写 `WeakMap.prototype.get` 互相还原。`/v1/turnstile` 整体限 55 秒（低于主服务 60 秒超时）；连续 3 次求解失败则进程退出，由容器 `restart: unless-stopped` 拉起，覆盖重开页面卡死、浏览器或驱动失联等页面级超时无法恢复的情况。
-+ [修复] 出口代理整体不可用（如代理池全部节点被熔断，`CONNECT` 返回 503）时，生图选号预检在主出口连接失败后改用已配置的备用出口重试一次，不再把所有账号判为不可用并报 `no image account available after 20 attempts`，也不必重启容器才能恢复；未配置备用出口时行为不变。
 + [优化] 求解服务镜像在构建阶段安装 Chromium 的系统依赖，入口脚本不再每次启动都 `apt` 安装；此前每次重建容器都有约一分钟求解服务不可用，期间所有生图请求连接被拒。
 + [优化] 主服务请求体里的时区（`timezone` / `timezone_offset_min`）不再写死 `Asia/Shanghai` / `-480`，改为按代理出口 IP 查询（失败回退 `Asia/Shanghai`，缓存 6 小时）。
 + [优化] 账号导入 API（`POST /api/accounts/import-api`）保存后后台自动同步一次本次新增账号的额度与账号信息；重复推送的已有账号不重复请求上游，推送响应仍只表示本地保存结果。
++ [修复] 控制台创建图片任务（`POST /api/image-tasks/generations`、`/edits`）不再返回 500：任务视图已输出 `partial_failures`，但响应契约 `ImageTaskRow` 未声明该字段，导致任务在后台照常执行而页面报错；契约补齐该字段。
++ [修复] 图片下载遇到对象存储 429 / 5xx / 连接中断时按 1 / 2 / 4 秒退避重试（最多 4 次，`Retry-After` 上限 10 秒）；404 等客户端错误不重试，避免图片已生成、额度已扣却整单失败。
++ [修复] 求解服务页面卡住后不再需要重启才能恢复：`page.evaluate` 与就绪检查加超时（30 秒 / 5 秒），超时即作废并重开页面；`invalidate()` 不再依赖被卡住的页面锁；同一页面的 SDK 求解串行，避免并发改写 `WeakMap.prototype.get` 互相还原。`/v1/turnstile` 整体限 55 秒（低于主服务 60 秒超时）；连续 3 次求解失败则进程退出，由容器 `restart: unless-stopped` 拉起，覆盖重开页面卡死、浏览器或驱动失联等页面级超时无法恢复的情况。
++ [修复] 出口代理整体不可用（如代理池全部节点被熔断，`CONNECT` 返回 503）时，生图选号预检在主出口连接失败后改用已配置的备用出口重试一次，不再把所有账号判为不可用并报 `no image account available after 20 attempts`，也不必重启容器才能恢复；未配置备用出口时行为不变。
 + [修复] Sentinel PoW 按当前 sentinel SDK 重写：校验改为 FNV-1a-32（替换 SHA3-512），命中答案带 `~S` 后缀，失败答案带 `errorPrefix`，25 项指纹按 `getConfig()` 取值，时间串改为本地时区（此前固定 EST 时区 + `en-US`）。
 + [修复] 去掉会话默认的 `Cache-Control: no-cache` 与 `Pragma: no-cache`：实测带这两个头的请求会被 Cloudflare 挑战，`/backend-api/sentinel/chat-requirements/prepare` 等 POST 直接返回 403 挑战页且重试无效；去掉后同一出口返回 200。
 + [修复] 求解服务不再把令牌种子 `p` 当 Turnstile token 返回：只给 sentinel SDK 的密钥映射注入 `p`，不再劫持 turnstile 模块自己的 `tokenCache`（此前 token 与 `p` 逐字节相同，上游据此返回伪装的 404 `Model not found`）；求解结果等于 `p` 时主服务与求解服务都按失败处理。
@@ -36,6 +36,32 @@
 + [修复] `bootstrap`、`chat-requirements` `prepare` / `finalize`、图片 `f/conversation/prepare`、图片 `f/conversation`、参考图上传遇到 Cloudflare 挑战（`cf-mitigated: challenge` 或 HTML 403）时清掉 `__cf_bm` / `_cfuvid` 等 Cookie，并按 1.5 / 3 / 4.5 秒退避重试（最多 3 次）；生图遇到挑战页最多换新会话再重试 2 次（5 / 10 秒），失败码 `upstream_cloudflare_challenge` 不计入账号健康。
 + [修复] `chat-requirements/finalize` 请求体改用服务端字段名 `proofofwork` / `turnstile`，此前发送 `proof_token` / `turnstile_token`。
 + [修复] `ensure_ok` 在 `stream=True` 响应上先读出 body 再解析，调用日志不再出现空的 `body=`，`f/conversation` 的真实 404 body（`{"detail":"Model not found"}`）可见。
+
+## 3.2.10 - 2026-11-17
+
++ [修复] 同步账号信息时保存上游 `account_id`，使未在访问令牌声明中携带账号 ID 的账号也能使用记忆管理功能。
+
+## 3.2.9 - 2026-11-09
+
++ [新增] 账号管理支持记忆状态查询与组合筛选，以及单个和批量开启、关闭记忆；复用现有菜单与进度组件，修改后回读确认并区分成功、待验证和失败。记忆状态独立展示，未确认使用中性色。
++ [新增] 账号管理支持单个和批量清空已保存记忆，执行前提示不可恢复；清空结果在记忆详情中展示，保留最近尝试和成功时间。清空后回读验证，待验证结果可通过刷新状态再次确认，不会重复清空或切换记忆开关。
+
+## 3.2.8 - 2026-11-09
+
++ [优化] Studio 选择 GIF 后保持参数面板打开，帧数、帧间隔和图片数量输入统一使用项目控件样式。
++ [优化] 对话画图的数量面板提供自定义输入并显示配置上限；输入结束后校验数量，支持设置范围内超过 4 张的请求。
+
+## 3.2.7 - 2026-11-08
+
++ [新增] 图片请求的 `n` 上限改为设置项 `image_max_n`，默认 4、最小 1；Studio 数量控件和图片任务投影同步支持配置值。
+
+## 3.2.6 - 2026-11-08
+
++ [新增] 对话画图参数面板支持输出格式选择，并在选择 GIF 时填写帧数和帧间隔。
+
+## 3.2.5 - 2026-11-08
+
++ [新增] 图片接口支持静态 SVG 生成：复用逐模型 GIF 设置，使用文字模型生成并校验安全 SVG XML，保留 SVG 原始字节并复用 URL、Base64、图库和 WebDAV 存储。
 
 ## 3.2.4 - 2026-11-06
 

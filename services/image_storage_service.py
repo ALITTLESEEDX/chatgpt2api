@@ -20,6 +20,7 @@ from services.image_failure import ImageFailureError, image_failure
 from services.json_file import read_json_object, write_json_file
 from services.r2_client import CloudflareR2Client, R2Error
 from services.storage.file_lock import interprocess_lock
+from utils.svg import svg_dimensions
 from utils.timezone import beijing_datetime_from_timestamp, beijing_now, beijing_now_str
 from utils.image_format import (
     IMAGE_MIME_BY_EXTENSION,
@@ -116,6 +117,9 @@ def normalize_image_relative_path(path: str) -> str:
 
 
 def _image_dimensions(payload: bytes) -> tuple[int, int] | None:
+    svg_size = svg_dimensions(payload)
+    if svg_size is not None:
+        return svg_size
     try:
         with Image.open(io.BytesIO(payload)) as image:
             return image.size
@@ -534,6 +538,11 @@ class ImageStorageService:
     ) -> StoredImage:
         _raise_if_save_deadline_elapsed(deadline_monotonic)
         resolved_mime_type = image_media_type(payload=image_data) if not mime_type else str(mime_type).strip().lower()
+        dimensions = None
+        if resolved_mime_type == "image/svg+xml":
+            dimensions = svg_dimensions(image_data)
+            if dimensions is None:
+                raise ImageStorageError("invalid SVG image payload")
         rel = self.make_relative_path(image_data, resolved_mime_type)
         with self._item_guard(rel):
             # Once the physical mutation starts, finish the catalog commit so a
@@ -571,7 +580,7 @@ class ImageStorageService:
                 finally:
                     client.close()
 
-            dimensions = _image_dimensions(image_data)
+            dimensions = dimensions or _image_dimensions(image_data)
             item = {
                 "rel": rel,
                 "path": rel,
@@ -611,18 +620,27 @@ class ImageStorageService:
             raise HTTPException(status_code=404, detail="image not found")
         path = image_local_path(safe_rel)
         if bool(item.get("local")) and path.is_file():
-            return path.read_bytes()
+            payload = path.read_bytes()
+            if Path(safe_rel).suffix.lower() == ".svg" and svg_dimensions(payload) is None:
+                raise HTTPException(status_code=404, detail="image not found")
+            return payload
         if bool(item.get("webdav")):
             client = WebDAVClient(self.settings())
             try:
-                return client.get(safe_rel)
+                payload = client.get(safe_rel)
+                if Path(safe_rel).suffix.lower() == ".svg" and svg_dimensions(payload) is None:
+                    raise HTTPException(status_code=404, detail="image not found")
+                return payload
             finally:
                 client.session.close()
         if bool(item.get("s3")):
             client = CloudflareR2Client(_r2_settings(self.settings()), object_label="图片")
             try:
                 key = _clean(item.get("s3_key"))
-                return client.download_bytes(key or safe_rel, include_prefix=bool(key))
+                payload = client.download_bytes(key or safe_rel, include_prefix=bool(key))
+                if Path(safe_rel).suffix.lower() == ".svg" and svg_dimensions(payload) is None:
+                    raise HTTPException(status_code=404, detail="image not found")
+                return payload
             finally:
                 client.close()
         raise HTTPException(status_code=404, detail="image not found")
@@ -827,7 +845,10 @@ class ImageStorageService:
                         continue
                     dimensions = None
                     try:
-                        dimensions = _image_dimensions(path.read_bytes())
+                        payload = path.read_bytes()
+                        if path.suffix.lower() == ".svg" and svg_dimensions(payload) is None:
+                            continue
+                        dimensions = _image_dimensions(payload)
                     except Exception:
                         dimensions = None
                     indexed[rel] = {

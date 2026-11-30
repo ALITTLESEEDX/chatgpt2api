@@ -9,6 +9,8 @@ import base64
 import binascii
 from pathlib import Path
 
+from utils.svg import svg_dimensions
+
 DEFAULT_IMAGE_MIME = "image/png"
 
 # 扩展名 -> MIME
@@ -18,6 +20,7 @@ IMAGE_MIME_BY_EXTENSION = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
     ".gif": "image/gif",
+    ".svg": "image/svg+xml",
 }
 
 _EXTENSION_BY_MIME = {
@@ -26,12 +29,11 @@ _EXTENSION_BY_MIME = {
     "image/jpg": ".jpg",
     "image/webp": ".webp",
     "image/gif": ".gif",
+    "image/svg+xml": ".svg",
 }
 
 
-def detect_image_mime(data: bytes | bytearray | None, default: str = DEFAULT_IMAGE_MIME) -> str:
-    """按魔数识别图片 MIME，无法识别时返回 default。"""
-    head = bytes(data or b"")[:16]
+def _detect_raster_mime(head: bytes) -> str:
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if head.startswith((b"GIF87a", b"GIF89a")):
@@ -40,11 +42,24 @@ def detect_image_mime(data: bytes | bytearray | None, default: str = DEFAULT_IMA
         return "image/jpeg"
     if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
+    return ""
+
+
+def detect_image_mime(data: bytes | bytearray | None, default: str = DEFAULT_IMAGE_MIME) -> str:
+    """按魔数或静态 SVG 结构识别图片 MIME，无法识别时返回 default。"""
+    payload = bytes(data or b"")
+    if not payload:
+        return default
+    raster = _detect_raster_mime(payload[:16])
+    if raster:
+        return raster
+    if svg_dimensions(payload) is not None:
+        return "image/svg+xml"
     return default
 
 
 def detect_base64_image_mime(b64: str | None, default: str = DEFAULT_IMAGE_MIME) -> str:
-    """只解码 base64 开头一小段来识别 MIME。"""
+    """识别 base64 图片数据的 MIME：位图只解码开头一小段，无法匹配时再校验静态 SVG。"""
     text = str(b64 or "").strip()
     if not text:
         return default
@@ -55,7 +70,16 @@ def detect_base64_image_mime(b64: str | None, default: str = DEFAULT_IMAGE_MIME)
         head = base64.b64decode(head_text + "=" * (-len(head_text) % 4))
     except (binascii.Error, ValueError):
         return default
-    return detect_image_mime(head, default)
+    raster = _detect_raster_mime(head)
+    if raster:
+        return raster
+    try:
+        payload = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError):
+        return default
+    if svg_dimensions(payload) is not None:
+        return "image/svg+xml"
+    return default
 
 
 def image_extension_for_mime(mime: str | None, default: str = ".png") -> str:

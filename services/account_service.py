@@ -5287,12 +5287,15 @@ class AccountService:
         self._refresh_accounts_snapshot_if_stale()
         with self._lock:
             items = list(self._accounts.values())
+        from services.account_view import account_status_category
+
+        categorized = [(a, account_status_category(a)) for a in items]
         total = len(items)
-        active = sum(1 for a in items if a.get("status") == "正常")
-        limited = sum(1 for a in items if a.get("status") == "限流")
-        abnormal = sum(1 for a in items if a.get("status") == "异常")
-        disabled = sum(1 for a in items if a.get("status") == "禁用")
-        normal_items = [a for a in items if a.get("status") == "正常"]
+        active = sum(1 for _, category in categorized if category == "normal")
+        limited = sum(1 for _, category in categorized if category == "limited")
+        abnormal = sum(1 for _, category in categorized if category == "abnormal")
+        disabled = sum(1 for _, category in categorized if category == "disabled")
+        normal_items = [a for a, category in categorized if category == "normal"]
         total_quota = sum(max(0, int(a.get("quota") or 0)) for a in normal_items)
         unlimited = sum(1 for a in normal_items if self._is_unlimited_image_quota_account(a))
         unknown_quota = sum(

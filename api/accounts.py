@@ -1022,17 +1022,20 @@ def _status_matches_filter(account: dict[str, Any], status_filter: str) -> bool:
     status_filter = status_filter.strip().lower()
     if not status_filter or status_filter == "all":
         return True
-    if status_filter in {"normal", "limited", "abnormal", "disabled"}:
-        return _account_status_category(account) == status_filter
-    status = _clean_text(account.get("status"))
-    status_map = {
-        "normal": "\u6b63\u5e38",
-        "limited": "\u9650\u6d41",
-        "abnormal": "\u5f02\u5e38",
-        "disabled": "\u7981\u7528",
+    category_aliases = {
+        "normal": "normal",
+        "\u6b63\u5e38": "normal",
+        "limited": "limited",
+        "\u9650\u6d41": "limited",
+        "abnormal": "abnormal",
+        "\u5f02\u5e38": "abnormal",
+        "disabled": "disabled",
+        "\u7981\u7528": "disabled",
     }
-    expected = status_map.get(status_filter)
-    return status == expected if expected else status.lower() == status_filter
+    expected_category = category_aliases.get(status_filter)
+    if expected_category is not None:
+        return _account_status_category(account) == expected_category
+    return _clean_text(account.get("status")).lower() == status_filter
 
 
 def _account_matches_keyword(account: dict[str, Any], keyword: str) -> bool:
